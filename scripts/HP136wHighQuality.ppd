@@ -34,6 +34,13 @@
 *cupsManualCopies: False
 *cupsFilter: "application/vnd.cups-raster 0 rastertoqpdl"
 *cupsLanguages: "en"
+*OpenUI *Duplex/2-Sided Printing: PickOne
+*OrderDependency: 10 AnySetup *Duplex
+*DefaultDuplex: None
+*Duplex None/Off: ""
+*Duplex DuplexNoTumble/Manual Duplex - Long Edge: ""
+*Duplex DuplexTumble/Manual Duplex - Short Edge: ""
+*CloseUI: *Duplex
 *OpenUI *PageSize/Media Size: PickOne
 *OrderDependency: 10 AnySetup *PageSize
 *DefaultPageSize: A4

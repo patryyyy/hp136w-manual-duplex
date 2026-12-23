@@ -164,5 +164,8 @@ echo "高质量队列：$QUEUE_NAME → socket://${HOST}:9100"
 echo "虚拟打印机 HP136wManualDuplex 会自动使用这个队列。"
 echo "直接单面打印时，在打印对话框里选 HP136wHighQuality 即可。"
 echo "如需 600dpi（更快）：lp -d $QUEUE_NAME -o Resolution=600dpi 文件.pdf"
+echo "默认使用打印机面板按键续打（翻面后按打印机开始键继续）。"
+echo "如需在 Mac 上按 Enter/对话框确认："
+echo "  /usr/local/bin/hpduplex config --set handoff=mac"
 echo
 read -r "?按 Enter 关闭窗口..."

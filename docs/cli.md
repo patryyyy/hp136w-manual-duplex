@@ -48,18 +48,16 @@ hpduplex print thesis.pdf --copies 2
 
 流程：
 
-1. 显示页序摘要（正面页、背面页、翻面方式）
-2. 确认后打印正面，等待 job 完成
-3. 显示翻纸说明；按 Enter 后打印背面
+1. 显示页序摘要（正面页、背面页、翻面方式、交接方式）
+2. 确认后提交打印任务
+3. 默认 `handoff=printer-button`：打印机印完第一面后暂停，翻面放回纸盒并按面板开始键，第二面由打印机继续
 4. 等待完成，清理临时文件
 
-`--yes` 只跳过“开始打印正面？”的确认；**翻纸仍然要按 Enter**。脚本里用：
+`handoff=mac` 时会改为打印正面 → 提示翻纸 → 按 Enter/对话框后打印背面。脚本里可用：
 
 ```bash
-hpduplex print thesis.pdf --yes --auto-continue 20
+hpduplex print thesis.pdf --yes --handoff mac --auto-continue 20
 ```
-
-（正面完成后等 20 秒，给用户翻纸，然后自动印背面。）
 
 ### calibrate
 
@@ -95,6 +93,7 @@ hpduplex calibrate --force
   "backOrder": "desc",
   "blankSide": "leading",
   "media": "A4",
+  "handoff": "printer-button",
   "calibrated": true
 }
 ```
@@ -107,6 +106,7 @@ hpduplex config --set flip=short
 hpduplex config --set rotate=180
 hpduplex config --set back-order=asc
 hpduplex config --set offset=1.5,-0.8
+hpduplex config --set handoff=printer-button
 hpduplex config --reset
 ```
 
@@ -128,6 +128,7 @@ hpduplex config --reset
 | `--rotate 0\|180` | 背面旋转（默认读配置） |
 | `--back-order asc\|desc` | 背面顺序（默认读配置） |
 | `--blank leading\|trailing` | 奇数页空白补在背面序列开头/结尾 |
+| `--handoff mac\|printer-button` | 翻面交接：`mac`=在 Mac 上按 Enter/对话框；`printer-button`=打印机暂停，按面板开始键继续（默认） |
 | `--media A4\|auto` | 纸张；auto 表示不传 media |
 | `--offset X,Y` | 背面偏移 mm（高级） |
 | `--dry-run` | 只生成 PDF，不打印 |
@@ -155,6 +156,27 @@ scripts/install-high-quality-driver.command
 
 安装后 `hpduplex` 会自动优先使用 **`HP136wHighQuality`** 队列；也可以直接单面打印时在
 打印对话框里选择它，或用 `--queue HP136wHighQuality` 显式指定。
+
+### 打印机面板按键续打
+
+默认交接方式是 `printer-button`：把整份文档作为单个 QPDL 手动双面任务提交（PJL
+`DUPLEX=MANUAL`）。打印机印完第一面后暂停，翻面放回纸盒，再按打印机面板上的开始键，
+第二面由打印机自己继续。它依赖 SpliX 的固定规则，要求：
+
+- 队列是 `HP136wHighQuality`，且 PPD 包含 `Duplex` 选项（重新运行
+  `scripts/install-high-quality-driver.command` 可更新）
+- 校准配置为：长边 / 背面逆序 / 旋转 180° / 空白开头 / 背面偏移 0
+  （本机校准结果默认即为此）
+
+需要时也可以切回 Mac 上确认：
+
+```bash
+hpduplex config --set handoff=mac
+# 或单次：
+hpduplex print thesis.pdf --handoff mac
+```
+
+### 虚拟打印机流程
 
 安装后打印对话框里会出现 **`HP136wManualDuplex`**。它收到 PDF 后：
 

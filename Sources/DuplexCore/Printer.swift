@@ -73,12 +73,23 @@ public struct PrintQueue: Identifiable, Equatable {
         FileManager.default.fileExists(atPath: ppdPath)
     }
 
-    public var isHighQuality: Bool {
-        guard let data = FileManager.default.contents(atPath: ppdPath),
-              let text = String(data: data, encoding: .utf8) else {
-            return false
+    public var ppdText: String? {
+        guard let data = FileManager.default.contents(atPath: ppdPath) else {
+            return nil
         }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public var isHighQuality: Bool {
+        guard let text = ppdText else { return false }
         return text.contains("rastertoqpdl") || text.contains("*QPDL")
+    }
+
+    /// PPD 暴露了 SpliX 的 Duplex 选项，可以发送单任务 QPDL 手动双面。
+    public var supportsManualDuplexButton: Bool {
+        guard let text = ppdText, isHighQuality else { return false }
+        return text.contains("*QPDL ManualDuplex: \"On\"")
+            && text.contains("*Duplex DuplexNoTumble")
     }
 }
 
@@ -174,13 +185,18 @@ public enum Printer {
         queue: String,
         media: String?,
         jobName: String,
-        resolution: String? = nil
+        resolution: String? = nil,
+        duplex: String? = nil
     ) throws -> String {
         var arguments = [
             "-d", queue,
-            "-o", "sides=one-sided",
             "-o", "job-name=\(jobName)"
         ]
+        if let duplex, !duplex.isEmpty {
+            arguments += ["-o", "Duplex=\(duplex)"]
+        } else {
+            arguments += ["-o", "sides=one-sided"]
+        }
         if let media, !media.isEmpty, media.lowercased() != "auto" {
             arguments += ["-o", "media=\(media)"]
         }

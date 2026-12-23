@@ -94,6 +94,11 @@ public enum CLI {
             throw PrinterError.queueNotFound("未指定队列")
         }
 
+        let buttonMode = context.config.handoff == .printerButton && context.plan.needsBackPass
+        if buttonMode {
+            try validateButtonMode(queue: queue, config: context.config)
+        }
+
         printSummary(context)
 
         if !context.config.calibrated {
@@ -108,7 +113,9 @@ public enum CLI {
         }
 
         if context.plan.needsBackPass && context.copies > 1 {
-            print("\n注意：多份会逐份处理，每份都要翻一次纸。")
+            print(buttonMode
+                ? "\n注意：多份会逐份处理，每份都要翻一次纸并按一次打印机按键。"
+                : "\n注意：多份会逐份处理，每份都要翻一次纸。")
         }
 
         if Printer.isStopped(queue: queue.name) {
@@ -124,12 +131,13 @@ public enum CLI {
 
         if !parsed.flag("yes") {
             guard Interaction.isTTY else { throw CLIError.notInteractive }
-            if !Interaction.confirm("开始打印正面？") {
+            let prompt = buttonMode ? "开始打印双面？打印机会在第一面后暂停等按键。" : "开始打印正面？"
+            if !Interaction.confirm(prompt) {
                 return
             }
         }
 
-        if context.plan.needsBackPass && !parsed.flag("gui") {
+        if context.plan.needsBackPass && !buttonMode && !parsed.flag("gui") {
             let auto = Int(parsed.value("auto-continue") ?? "0") ?? 0
             if auto <= 0, !Interaction.isTTY {
                 throw CLIError.notInteractive
@@ -137,14 +145,23 @@ public enum CLI {
         }
 
         let workDirectory = try makeWorkDirectory(prefix: "job")
-        let frontURL = workDirectory.appendingPathComponent("front.pdf")
+        var frontURL: URL?
         var backURL: URL?
+        var duplexURL: URL?
 
-        try PDFBuilder.write(context.front, to: frontURL)
-        if context.plan.needsBackPass {
-            let url = workDirectory.appendingPathComponent("back.pdf")
-            try PDFBuilder.write(context.back, to: url)
-            backURL = url
+        if buttonMode {
+            let url = workDirectory.appendingPathComponent("duplex.pdf")
+            try PDFBuilder.write(context.selectedDocument, to: url)
+            duplexURL = url
+        } else {
+            let url = workDirectory.appendingPathComponent("front.pdf")
+            try PDFBuilder.write(context.front, to: url)
+            frontURL = url
+            if context.plan.needsBackPass {
+                let back = workDirectory.appendingPathComponent("back.pdf")
+                try PDFBuilder.write(context.back, to: back)
+                backURL = back
+            }
         }
 
         var allCompleted = false
@@ -167,6 +184,7 @@ public enum CLI {
                 queue: queue,
                 frontURL: frontURL,
                 backURL: backURL,
+                duplexURL: duplexURL,
                 parsed: parsed
             )
             if !completed {
@@ -354,6 +372,7 @@ public enum CLI {
         let plan: PagePlan
         let front: PDFDocument
         let back: PDFDocument
+        let selectedDocument: PDFDocument
         let config: DuplexConfig
         let queue: PrintQueue?
         let copies: Int
@@ -391,6 +410,7 @@ public enum CLI {
             rotation: config.normalizedRotation,
             offset: offset
         )
+        let selectedDocument = PDFBuilder.select(from: source, indices: selected)
 
         let queue: PrintQueue?
         if needQueue {
@@ -412,21 +432,81 @@ public enum CLI {
             plan: plan,
             front: front,
             back: back,
+            selectedDocument: selectedDocument,
             config: config,
             queue: queue,
             copies: copies
         )
     }
 
+    private static func validateButtonMode(queue: PrintQueue, config: DuplexConfig) throws {
+        guard queue.supportsManualDuplexButton else {
+            if !queue.isHighQuality {
+                throw CLIError.buttonModeUnavailable("""
+                打印机面板按键续打需要 HP136wHighQuality 队列（SpliX QPDL），当前队列是 \(queue.name)。
+                请先运行 scripts/install-high-quality-driver.command，或改用 --handoff mac。
+                """)
+            }
+            throw CLIError.buttonModeUnavailable("""
+            队列 \(queue.name) 的 PPD 还没有暴露手动双面选项。
+            请重新运行 scripts/install-high-quality-driver.command 更新 PPD，或改用 --handoff mac。
+            """)
+        }
+
+        let supported = config.flip == .long
+            && config.backOrder == .desc
+            && config.blankSide == .leading
+            && config.normalizedRotation == 180
+            && config.offsetX == 0
+            && config.offsetY == 0
+        guard supported else {
+            throw CLIError.buttonModeUnavailable("""
+            打印机面板按键续打使用 QPDL 固定规则（长边 / 背面逆序 / 旋转 180° / 空白开头 / 无偏移），
+            当前校准配置不匹配。请重新运行 hpduplex calibrate，或改用 --handoff mac。
+            """)
+        }
+    }
+
     @discardableResult
     private static func printOneCopy(
         _ context: JobContext,
         queue: PrintQueue,
-        frontURL: URL,
+        frontURL: URL?,
         backURL: URL?,
+        duplexURL: URL?,
         parsed: ParsedArgs
     ) throws -> Bool {
         let resolution = queue.isHighQuality ? "1200dpi" : nil
+
+        if context.config.handoff == .printerButton,
+           context.plan.needsBackPass,
+           let duplexURL {
+            let job = try Printer.printFile(
+                duplexURL.path,
+                queue: queue.name,
+                media: context.config.media,
+                jobName: "hpduplex duplex \(context.sourceURL.lastPathComponent)",
+                resolution: resolution,
+                duplex: "DuplexNoTumble"
+            )
+            print("双面任务 \(job) 已发送。")
+            print("第一面打印完成后打印机会暂停。请翻面放回纸盒，然后按打印机面板上的开始（Start/复印）按钮继续。")
+            print("等待打印机完成（按按键前任务会一直保持进行中）...")
+            let timeout = parsed.value("timeout") != nil ? parseTimeout(parsed) : 1800
+            try Printer.waitForJob(
+                id: job,
+                queue: queue.name,
+                timeout: timeout,
+                poll: 0.5
+            )
+            print("双面打印完成。")
+            return true
+        }
+
+        guard let frontURL else {
+            throw CLIError.missingPDF
+        }
+
         let frontJob = try Printer.printFile(
             frontURL.path,
             queue: queue.name,
@@ -518,6 +598,19 @@ public enum CLI {
         parsed: ParsedArgs
     ) throws -> (front: URL, back: URL?) {
         let directory = try makeWorkDirectory(prefix: "preview")
+
+        if context.config.handoff == .printerButton && context.plan.needsBackPass {
+            let url = directory.appendingPathComponent("duplex.pdf")
+            try PDFBuilder.write(context.selectedDocument, to: url)
+            printSummary(context)
+            print("\n（dry-run，不发送到打印机）")
+            print("按键续打 PDF（单任务，由打印机排正反面）: \(url.path)")
+            if parsed.flag("open") {
+                _ = Shell.run("/usr/bin/open", [url.path])
+            }
+            return (url, nil)
+        }
+
         let frontURL = directory.appendingPathComponent("front.pdf")
         try PDFBuilder.write(context.front, to: frontURL)
 
@@ -562,6 +655,7 @@ public enum CLI {
         print("正面   : \(abbreviate(frontPages))")
         print("背面   : \(context.plan.needsBackPass ? abbreviate(backPages) : "（无）")")
         print("翻面   : \(context.config.flip.displayName) / 背面\(context.config.backOrder.displayName) / 旋转 \(context.config.normalizedRotation)° / 空白\(context.config.blankSide.displayName)")
+        print("交接   : \(context.config.handoff.displayName)\(context.config.handoff == .printerButton ? "（打印机暂停等按键）" : "")")
         if context.config.offsetX != 0 || context.config.offsetY != 0 {
             print("背面偏移: \(context.config.offsetX), \(context.config.offsetY) mm")
         }
@@ -653,8 +747,23 @@ public enum CLI {
             config.media = value
         }
 
+        if let value = parsed.value("handoff") {
+            config.handoff = try parseHandoff(value)
+        }
+
         if let value = parsed.value("queue"), !value.isEmpty {
             config.queue = value
+        }
+    }
+
+    private static func parseHandoff(_ value: String) throws -> HandoffMode {
+        switch value.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "mac", "software":
+            return .mac
+        case "printer", "printer-button", "button":
+            return .printerButton
+        default:
+            throw CLIError.invalidValue("--handoff 只能是 mac 或 printer-button")
         }
     }
 
@@ -691,6 +800,8 @@ public enum CLI {
             config.queue = value
         case "media":
             config.media = value
+        case "handoff":
+            config.handoff = try parseHandoff(value)
         case "offset":
             let offset = try parseOffset(value)
             config.offsetX = offset?.x ?? 0
@@ -760,6 +871,7 @@ public enum CLI {
         print("  背面旋转 : \(config.normalizedRotation)°")
         print("  空白位置 : \(config.blankSide.displayName)")
         print("  背面偏移 : \(config.offsetX), \(config.offsetY) mm")
+        print("  交接方式 : \(config.handoff.displayName)")
         print("  纸张     : \(config.media)")
         print("  已校准   : \(config.calibrated ? "是" : "否")")
         if let date = config.calibratedAt {
@@ -789,12 +901,16 @@ public enum CLI {
           --rotate 0|180      背面旋转（默认读校准配置）
           --back-order asc|desc  背面顺序（默认读校准配置）
           --blank leading|trailing  奇数页空白补在背面序列的开头/结尾
+          --handoff mac|printer-button
+                              翻面交接方式（默认 printer-button）：
+                              mac=Mac 上按 Enter/对话框；
+                              printer-button=打印机暂停，翻面后按面板按键继续
           --media A4|auto     纸张（默认 A4；auto 不传 media）
           --offset X,Y        背面偏移 mm（高级；PDF 坐标 x 右 y 上）
           --dry-run           只生成 front.pdf/back.pdf，不打印
           --yes               跳过“开始打印？”确认（翻纸仍需按 Enter）
           --auto-continue N   正面完成后 N 秒自动继续（脚本用）
-          --timeout N         每个打印任务等待秒数（默认 300）
+          --timeout N         每个打印任务等待秒数（默认 300；按键续打默认 1800）
           --config PATH       读取指定校准配置（虚拟打印机后端用）
           --gui               用 macOS 对话框提示翻纸（虚拟打印机后端用）
           --keep              保留临时 PDF
@@ -811,7 +927,10 @@ public enum CLI {
 
         说明:
           打印机必须已经在“系统设置 → 打印机与扫描仪”里添加。
-          本工具不修改系统驱动，只是把同一个 PDF 分成正面/背面两次提交。
+          默认使用 --handoff printer-button：单个 QPDL 任务由打印机
+          在第一面后暂停并等待面板按键（需要 HP136wHighQuality 队列，
+          且校准结果需为 长边 / 背面逆序 / 旋转 180° / 空白开头 / 无偏移）。
+          需要旧的两遍打印模式时用 --handoff mac。
         """)
     }
 }

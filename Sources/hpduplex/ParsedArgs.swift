@@ -9,7 +9,7 @@ public struct ParsedArgs {
     public static let valueOptions: Set<String> = [
         "queue", "pages", "copies", "flip", "rotate", "rotation",
         "back-order", "blank", "media", "timeout", "auto-continue",
-        "offset", "out", "set", "config", "spool", "interval"
+        "offset", "out", "set", "config", "spool", "interval", "handoff"
     ]
 
     public static let flagOptions: Set<String> = [
@@ -87,6 +87,7 @@ public enum CLIError: LocalizedError {
     case notInteractive
     case calibrationFailed(String)
     case invalidValue(String)
+    case buttonModeUnavailable(String)
     case canceled
 
     public var errorDescription: String? {
@@ -105,6 +106,8 @@ public enum CLIError: LocalizedError {
             return "校准失败：\(message)"
         case .invalidValue(let message):
             return "参数值无效：\(message)"
+        case .buttonModeUnavailable(let message):
+            return message
         case .canceled:
             return "用户取消了打印"
         }
