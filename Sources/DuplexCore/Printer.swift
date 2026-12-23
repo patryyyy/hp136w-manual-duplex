@@ -72,6 +72,14 @@ public struct PrintQueue: Identifiable, Equatable {
     public var hasPPD: Bool {
         FileManager.default.fileExists(atPath: ppdPath)
     }
+
+    public var isHighQuality: Bool {
+        guard let data = FileManager.default.contents(atPath: ppdPath),
+              let text = String(data: data, encoding: .utf8) else {
+            return false
+        }
+        return text.contains("rastertoqpdl") || text.contains("*QPDL")
+    }
 }
 
 public enum PrinterError: LocalizedError {
@@ -165,7 +173,8 @@ public enum Printer {
         _ path: String,
         queue: String,
         media: String?,
-        jobName: String
+        jobName: String,
+        resolution: String? = nil
     ) throws -> String {
         var arguments = [
             "-d", queue,
@@ -174,6 +183,9 @@ public enum Printer {
         ]
         if let media, !media.isEmpty, media.lowercased() != "auto" {
             arguments += ["-o", "media=\(media)"]
+        }
+        if let resolution, !resolution.isEmpty {
+            arguments += ["-o", "Resolution=\(resolution)"]
         }
         arguments.append(path)
 

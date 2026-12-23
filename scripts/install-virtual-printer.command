@@ -53,6 +53,13 @@ lpadmin -p HP136wManualDuplex -E \
   -o printer-is-shared=false
 lpstat -p HP136wManualDuplex
 
+if lpstat -p HP136wHighQuality >/dev/null 2>&1; then
+  /usr/local/bin/hpduplex config --set queue=HP136wHighQuality >/dev/null
+  echo "检测到高质量队列 HP136wHighQuality，已设为 hpduplex 的打印队列。"
+else
+  echo "提示：运行 scripts/install-high-quality-driver.command 可启用 1200dpi 高质量打印。"
+fi
+
 echo "[5/5] 安装用户 watcher..."
 mkdir -p "$HOME/Library/LaunchAgents" "$LOGDIR"
 

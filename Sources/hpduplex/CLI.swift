@@ -426,11 +426,13 @@ public enum CLI {
         backURL: URL?,
         parsed: ParsedArgs
     ) throws -> Bool {
+        let resolution = queue.isHighQuality ? "1200dpi" : nil
         let frontJob = try Printer.printFile(
             frontURL.path,
             queue: queue.name,
             media: context.config.media,
-            jobName: "hpduplex front \(context.sourceURL.lastPathComponent)"
+            jobName: "hpduplex front \(context.sourceURL.lastPathComponent)",
+            resolution: resolution
         )
         print("正面任务 \(frontJob)，等待打印完成...")
         try Printer.waitForJob(
@@ -471,7 +473,8 @@ public enum CLI {
             backURL.path,
             queue: queue.name,
             media: context.config.media,
-            jobName: "hpduplex back \(context.sourceURL.lastPathComponent)"
+            jobName: "hpduplex back \(context.sourceURL.lastPathComponent)",
+            resolution: resolution
         )
         print("背面任务 \(backJob)，等待打印完成...")
         try Printer.waitForJob(
@@ -584,6 +587,10 @@ public enum CLI {
         let candidates = Printer.discover136w()
         if candidates.count == 1 {
             return candidates[0]
+        }
+        let highQuality = candidates.filter(\.isHighQuality)
+        if highQuality.count == 1 {
+            return highQuality[0]
         }
 
         let all = Printer.queues()

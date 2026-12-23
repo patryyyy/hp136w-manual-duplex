@@ -146,6 +146,16 @@ hpduplex config --reset
 scripts/install-virtual-printer.command
 ```
 
+如果想要 Windows 驱动级别的清晰度（1200dpi QPDL，而不是 AirPrint 的 300dpi），
+先安装高质量队列：
+
+```bash
+scripts/install-high-quality-driver.command
+```
+
+安装后 `hpduplex` 会自动优先使用 **`HP136wHighQuality`** 队列；也可以直接单面打印时在
+打印对话框里选择它，或用 `--queue HP136wHighQuality` 显式指定。
+
 安装后打印对话框里会出现 **`HP136wManualDuplex`**。它收到 PDF 后：
 
 1. CUPS backend（以 `_lp` 运行）把 PDF 放进 `/Users/Shared/HP136wDuplex/spool`
